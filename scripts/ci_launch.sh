@@ -371,9 +371,9 @@ fi
 # Run 42 with NOS3InOut directory as argument if both exist
 if [ -f "./42" ] && [ -d "NOS3InOut" ]; then
     echo "Starting 42 with NOS3InOut in $(pwd)..."
-    # Start xterm with 42, but don't fail if xterm has issues
-    xterm -e ./42 NOS3InOut 2>&1 || echo "Warning: Failed to start xterm with 42 application" &
-    # Start a second xterm for manual access
+    # Start 42 directly in the background (not inside xterm) so graphics windows can initialize properly
+    ./42 NOS3InOut > /tmp/42.log 2>&1 &
+    # Start an xterm for manual access/debugging
     xterm 2>&1 || echo "Warning: Failed to start xterm" &
 else
     echo "Cannot start 42 application - missing binary or NOS3InOut directory"
