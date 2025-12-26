@@ -2,7 +2,7 @@
 set -e
 
 # Default GSW is cosmos
-GSW="cosmos"
+GSW="openc3"
 
 # Parse GSW selection
 while [[ $# -gt 0 ]]; do
@@ -19,9 +19,13 @@ while [[ $# -gt 0 ]]; do
       GSW="cosmos"
       shift
       ;;
+    --use-openc3)
+      GSW="openc3"
+      shift
+      ;;
     *)
       echo "Unknown option: $1"
-      echo "Usage: $0 [--use-cosmos | --use-cosmos-gui | --use-yamcs]"
+      echo "Usage: $0 [--use-cosmos | --use-cosmos-gui | --use-yamcs | --use-openc3]"
       exit 1
       ;;
   esac
@@ -49,17 +53,51 @@ mkdir -p /tmp/nos3/data/{cam,evs,hk,inst} /tmp/nos3/uplink
 cp $BASE_DIR/fsw/build/exe/cpu1/cf/cfe_es_startup.scr /tmp/nos3/uplink/tmp0.so 2>/dev/null || true
 cp $BASE_DIR/fsw/build/exe/cpu1/cf/sample.so /tmp/nos3/uplink/tmp1.so 2>/dev/null || true
 
-$DNETWORK rm nos3-core 2>/dev/null || true
+# Remove existing network if it exists, disconnecting containers first if needed
+if $DNETWORK inspect nos3-core >/dev/null 2>&1; then
+    echo "Removing existing nos3-core network..."
+    # Try to remove the network first
+    if ! $DNETWORK rm nos3-core 2>/dev/null; then
+        # If removal failed, disconnect all containers from the network
+        echo "Disconnecting containers from nos3-core network..."
+        CONTAINERS=$($DCALL ps -a --format "{{.Names}}" 2>/dev/null || true)
+        for container in $CONTAINERS; do
+            $DNETWORK disconnect nos3-core "$container" 2>/dev/null || true
+        done
+        # Try removing again
+        $DNETWORK rm nos3-core 2>/dev/null || true
+    fi
+fi
 $DNETWORK create \
     --driver=bridge \
     --subnet=192.168.41.0/24 \
     --gateway=192.168.41.1 \
     nos3-core
 
+# Clean up existing containers that might conflict
+echo "Cleaning up existing containers..."
+CONTAINER_NAMES=(
+    "cosmos-openc3-operator-1"
+    "nos-terminal"
+    "nos-udp-terminal"
+    "nos-sim-bridge"
+    "nos-time-driver"
+)
+
+# Remove containers if they exist
+for container_name in "${CONTAINER_NAMES[@]}"; do
+    if $DCALL ps -a --format "{{.Names}}" | grep -q "^${container_name}$"; then
+        echo "Removing existing container: $container_name"
+        $DCALL rm -f "$container_name" 2>/dev/null || true
+    fi
+done
+
 echo "Launch GSW..."
 
 if [ "$GSW" == "cosmos" ]; then
   echo "Launching COSMOS..."
+  # Remove existing container if it exists
+  $DCALL rm -f cosmos-openc3-operator-1 2>/dev/null || true
   $DCALL run -d --name cosmos-openc3-operator-1 \
       --log-driver json-file --log-opt max-size=5m --log-opt max-file=3 \
       -v "$GSW_DIR/config:/cosmos/config:ro" \
@@ -79,6 +117,8 @@ if [ "$GSW" == "cosmos" ]; then
   $DCALL exec -d cosmos-openc3-operator-1 bash -c "xvfb-run ruby CmdTlmServer /cosmos/config/tools/cmd_tlm_server/cmd_tlm_server.txt"
 
 elif [ "$GSW" == "cosmos-gui" ]; then
+    # Remove existing container if it exists
+    $DCALL rm -f cosmos-openc3-operator-1 2>/dev/null || true
     $DFLAGS -v $BASE_DIR:$BASE_DIR -dit -v /tmp/nos3:/tmp/nos3 -v /tmp/.X11-unix:/tmp/.X11-unix:ro -e DISPLAY=$DISPLAY -e QT_X11_NO_MITSHM=1 -e PROCESSOR_ENDIANNESS="LITTLE_ENDIAN" -w $GSW_DIR --name cosmos-openc3-operator-1 --network=nos3-core ballaerospace/cosmos:4.5.0
 
     echo ""
@@ -99,6 +139,8 @@ elif [ "$GSW" == "yamcs" ]; then
   cp -r $BASE_DIR/gsw/yamcs $USER_NOS3_DIR/
   echo "Directories Created"
 
+  # Remove existing container if it exists
+  $DCALL rm -f cosmos-openc3-operator-1 2>/dev/null || true
   $DCALL run -dit \
       --name cosmos-openc3-operator-1 \
       --hostname cosmos \
@@ -112,13 +154,85 @@ elif [ "$GSW" == "yamcs" ]; then
       $DBOX \
       mvn -Dmaven.repo.local=$USER_NOS3_DIR/.m2/repository -DCOMPONENT_DIR=$COMPONENT_DIR yamcs:run
 
-  if ! pidof firefox > /dev/null; then
-      echo "Opening Firefox to localhost:8090..."
-      sleep 30 && firefox localhost:8090 &
+  if command -v firefox > /dev/null 2>&1; then
+    if ! pgrep -x firefox > /dev/null; then
+        echo "Opening Firefox to localhost:8090..."
+        sleep 30 && firefox localhost:8090 &
+    fi
+  else
+    echo "Firefox not found. Please open localhost:8090 manually in your browser."
   fi
+
+elif [ "$GSW" == "openc3" ]; then
+  echo "Launching OpenC3..."
+  
+  # Check if docker compose is available
+  if command -v docker-compose > /dev/null 2>&1; then
+    DOCKER_COMPOSE_CMD="docker-compose"
+  elif docker compose version > /dev/null 2>&1; then
+    DOCKER_COMPOSE_CMD="docker compose"
+  else
+    echo "Error: docker-compose or 'docker compose' is required for OpenC3"
+    exit 1
+  fi
+
+  # Ensure OpenC3 directory exists
+  if [ ! -d "$OPENC3_DIR" ]; then
+    echo "Error: OpenC3 directory not found at $OPENC3_DIR"
+    echo "Please run 'make prep' first"
+    exit 1
+  fi
+
+  # Check for .env file
+  if [ ! -f "$OPENC3_DIR/.env" ]; then
+    echo "Warning: OpenC3 .env file not found at $OPENC3_DIR/.env"
+    echo "OpenC3 may not start correctly without proper configuration"
+  fi
+
+  # Start OpenC3 using docker-compose
+  cd "$OPENC3_DIR"
+  $DOCKER_COMPOSE_CMD -f compose.yaml up -d
+
+  # Wait a bit for services to start
+  echo "Waiting for OpenC3 services to initialize..."
+  sleep 10
+
+  # Find the actual OpenC3 operator container name
+  # Docker-compose may prefix the container name with the project name
+  OPENC3_CONTAINER=""
+  for container_name in $($DCALL ps --format "{{.Names}}" 2>/dev/null); do
+    if echo "$container_name" | grep -q "openc3-operator"; then
+      OPENC3_CONTAINER="$container_name"
+      break
+    fi
+  done
+
+  # Connect the OpenC3 operator container to nos3-core network
+  if [ -n "$OPENC3_CONTAINER" ]; then
+    echo "Connecting $OPENC3_CONTAINER to nos3-core network..."
+    $DNETWORK connect nos3-core "$OPENC3_CONTAINER" --alias cosmos --alias active-gs 2>/dev/null || true
+  else
+    echo "Warning: openc3-operator container not found. OpenC3 may not be fully started."
+    echo "Available containers:"
+    $DCALL ps --format "{{.Names}}" 2>/dev/null || true
+  fi
+
+  if command -v firefox > /dev/null 2>&1; then
+    if ! pgrep -x firefox > /dev/null; then
+      echo "Opening Firefox to localhost:2900..."
+      sleep 30 && firefox localhost:2900 &
+    fi
+  else
+    echo "Firefox not found. Please open localhost:2900 manually in your browser."
+  fi
+
+  cd "$SCRIPT_DIR"
 fi
 
 ### Connections
+# Remove existing containers if they exist
+$DCALL rm -f nos-terminal nos-udp-terminal nos-sim-bridge nos-time-driver 2>/dev/null || true
+
 $DCALL run -dit --name nos-terminal --network=nos3-core \
     -v "$SIM_DIR:$SIM_DIR" -w "$SIM_BIN" $DBOX \
     ./nos3-single-simulator -f nos3-simulator.xml stdio-terminal
@@ -144,12 +258,42 @@ for (( i=1; i<=$SATNUM; i++ )); do
     SC_NET="nos3-"$SC_NUM
     CFG_FILE="-f nos3-simulator.xml"
 
+    # Remove existing spacecraft containers before creating network
+    SC_CONTAINERS=$($DCALL ps -a --format "{{.Names}}" | grep "^${SC_NUM}" || true)
+    for container in $SC_CONTAINERS; do
+        echo "Removing existing container: $container"
+        $DCALL rm -f "$container" 2>/dev/null || true
+    done
+
     $DNETWORK rm $SC_NET 2>/dev/null || true
     $DNETWORK create $SC_NET
 
     echo "$SC_NUM - Create spacecraft network..."
     echo "$SC_NUM - Connect GSW to spacecraft network..."
-    $DNETWORK connect $SC_NET cosmos-openc3-operator-1 --alias cosmos --alias active-gs
+    # Determine the GSW container name based on GSW type
+    if [ "$GSW" == "openc3" ]; then
+      # Use the container name we found earlier, or search again if not set
+      if [ -z "$OPENC3_CONTAINER" ]; then
+        # Find the actual OpenC3 operator container name
+        # Docker-compose may prefix the container name with the project name
+        for container_name in $($DCALL ps --format "{{.Names}}" 2>/dev/null); do
+          if echo "$container_name" | grep -q "openc3-operator"; then
+            OPENC3_CONTAINER="$container_name"
+            break
+          fi
+        done
+      fi
+      GSW_CONTAINER="$OPENC3_CONTAINER"
+      if [ -z "$GSW_CONTAINER" ]; then
+        echo "Error: openc3-operator container not found. Cannot connect to spacecraft network."
+        echo "Available containers:"
+        $DCALL ps --format "{{.Names}}" 2>/dev/null || true
+        exit 1
+      fi
+    else
+      GSW_CONTAINER="cosmos-openc3-operator-1"
+    fi
+    $DNETWORK connect $SC_NET $GSW_CONTAINER --alias cosmos --alias active-gs
 
     echo "$SC_NUM - 42..."
     rm -rf $USER_NOS3_DIR/42/NOS3InOut
