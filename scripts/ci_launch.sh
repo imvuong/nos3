@@ -229,6 +229,31 @@ elif [ "$GSW" == "openc3" ]; then
   cd "$SCRIPT_DIR"
 fi
 
+### Build 42 Docker image
+FORTYTWO_IMAGE="nos3-42:latest"
+FORTYTWO_DOCKERFILE_DIR="$BASE_DIR/workspace/42/containers"
+
+echo "Building 42 Docker image..."
+if [ ! -d "$FORTYTWO_DOCKERFILE_DIR" ]; then
+    echo "Error: 42 Dockerfile directory not found at $FORTYTWO_DOCKERFILE_DIR"
+    exit 1
+fi
+
+if [ ! -f "$FORTYTWO_DOCKERFILE_DIR/Dockerfile_with_build_x-vnc" ]; then
+    echo "Error: Dockerfile_with_build_x-vnc not found at $FORTYTWO_DOCKERFILE_DIR/Dockerfile_with_build_x-vnc"
+    exit 1
+fi
+
+cd "$FORTYTWO_DOCKERFILE_DIR"
+$DCALL build \
+    --build-arg GIT_URL=https://github.com/ericstoneking/42.git \
+    --build-arg GIT_BRANCH=master \
+    --build-arg VNC_PASSWORD=0123456789 \
+    --tag "$FORTYTWO_IMAGE" \
+    -f Dockerfile_with_build_x-vnc .
+
+cd "$SCRIPT_DIR"
+
 ### Connections
 # Remove existing containers if they exist
 $DCALL rm -f nos-terminal nos-udp-terminal nos-sim-bridge nos-time-driver 2>/dev/null || true
@@ -298,11 +323,93 @@ for (( i=1; i<=$SATNUM; i++ )); do
     echo "$SC_NUM - 42..."
     rm -rf $USER_NOS3_DIR/42/NOS3InOut
     cp -r $BASE_DIR/cfg/build/InOut $USER_NOS3_DIR/42/NOS3InOut
-    xhost +local:*
+    
+    # Verify required files exist
+    if [ ! -f "$USER_NOS3_DIR/42/42" ]; then
+        echo "Warning: 42 binary not found at $USER_NOS3_DIR/42/42"
+        echo "The container may not start correctly. Please ensure the 42 binary exists."
+    fi
+    
+    if [ ! -d "$USER_NOS3_DIR/42/NOS3InOut" ]; then
+        echo "Error: Failed to create NOS3InOut directory at $USER_NOS3_DIR/42/NOS3InOut"
+        echo "Source directory: $BASE_DIR/cfg/build/InOut"
+        exit 1
+    fi
+    
+    if [ ! -f "$FORTYTWO_DOCKERFILE_DIR/entrypoint.sh" ]; then
+        echo "Error: entrypoint.sh not found at $FORTYTWO_DOCKERFILE_DIR/entrypoint.sh"
+        exit 1
+    fi
+    
+    # Calculate VNC port: 5801 for sc01, 5802 for sc02, etc.
+    VNC_PORT=$((5800 + i))
+    # Create startapp.sh script inline for 42 container
+    STARTAPP_SCRIPT="$USER_NOS3_DIR/42/startapp.sh"
+    cat > "$STARTAPP_SCRIPT" << 'EOF'
+#!/bin/bash -x
+
+export DISPLAY=:1
+
+# Verify 42 binary exists (working directory is already set to /42)
+if [ ! -f "./42" ]; then
+    echo "Error: 42 binary not found in $(pwd)"
+    echo "Looking for 42 binary..."
+    find . -name "42" -type f -executable 2>/dev/null || true
+    echo "Container will continue running for debugging..."
+    # Don't exit - let container stay alive for debugging
+fi
+
+# Verify NOS3InOut directory exists
+if [ ! -d "NOS3InOut" ]; then
+    echo "Error: NOS3InOut directory not found in $(pwd)"
+    echo "Current directory contents:"
+    ls -la
+    echo "Container will continue running for debugging..."
+    # Don't exit - let container stay alive for debugging
+fi
+
+# Run 42 with NOS3InOut directory as argument if both exist
+if [ -f "./42" ] && [ -d "NOS3InOut" ]; then
+    echo "Starting 42 with NOS3InOut in $(pwd)..."
+    # Start xterm with 42, but don't fail if xterm has issues
+    xterm -e ./42 NOS3InOut 2>&1 || echo "Warning: Failed to start xterm with 42 application" &
+    # Start a second xterm for manual access
+    xterm 2>&1 || echo "Warning: Failed to start xterm" &
+else
+    echo "Cannot start 42 application - missing binary or NOS3InOut directory"
+    echo "Starting xterm for manual debugging..."
+    xterm 2>&1 || echo "Warning: Failed to start xterm" &
+fi
+
+# Keep container running
+tail -f /dev/null
+EOF
+    chmod +x "$STARTAPP_SCRIPT"
     $DCALL run -d --name ${SC_NUM}-fortytwo -h fortytwo --network=$SC_NET \
         --log-driver json-file --log-opt max-size=5m --log-opt max-file=3 \
-        -e DISPLAY=$DISPLAY -v "$USER_NOS3_DIR:$USER_NOS3_DIR" \
-        -v /tmp/.X11-unix:/tmp/.X11-unix:ro -w "$USER_NOS3_DIR/42" $DBOX $USER_NOS3_DIR/42/42 NOS3InOut
+        -p ${VNC_PORT}:80 \
+        -v "$USER_NOS3_DIR/42:/42" \
+        -v "$FORTYTWO_DOCKERFILE_DIR/entrypoint.sh:/entrypoint.sh:ro" \
+        -v "$STARTAPP_SCRIPT:/startapp.sh:ro" \
+        -w "/42" $FORTYTWO_IMAGE
+    
+    # Wait a moment for container to start
+    sleep 2
+    
+    # Check if container is running
+    if ! $DCALL ps --format "{{.Names}}" | grep -q "^${SC_NUM}-fortytwo$"; then
+        echo "ERROR: Container ${SC_NUM}-fortytwo is not running!"
+        echo "Container status:"
+        $DCALL ps -a --format "{{.Names}}\t{{.Status}}" | grep "${SC_NUM}-fortytwo" || echo "Container not found"
+        echo ""
+        echo "Container logs:"
+        $DCALL logs ${SC_NUM}-fortytwo 2>&1 | tail -50 || echo "Could not retrieve logs"
+        echo ""
+        echo "Please check the logs above to diagnose the issue."
+    else
+        echo "  Container ${SC_NUM}-fortytwo is running"
+        echo "  VNC web interface available at http://localhost:${VNC_PORT}/vnc.html"
+    fi
 
     echo "$SC_NUM - Flight Software..."
     $DCALL run -dit --name ${SC_NUM}_nos_fsw -h nos-fsw --network=$SC_NET \
@@ -336,7 +443,7 @@ for (( i=1; i<=$SATNUM; i++ )); do
         generic-reactionwheel-sim2 generic-radio-sim sample-sim \
         generic-star-tracker-sim generic-thruster-sim generic-torquer-sim; do
 
-        if [[ "$sim" == "generic_radio_sim" ]]; then
+        if [[ "$sim" == "generic-radio-sim" ]]; then
             $DCALL run -d --name ${SC_NUM}-${sim} --network=$SC_NET \
                 -h radio-sim --network-alias=radio-sim \
                 -v "$SIM_DIR:$SIM_DIR" -w "$SIM_BIN" $DBOX \
