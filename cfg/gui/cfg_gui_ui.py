@@ -314,16 +314,14 @@ class Ui_Form(object):
         self.horizontalLayout.setContentsMargins(0, 0, 0, 0)
         self.pushButton_play = QPushButton(self.horizontalLayoutWidget)
         self.pushButton_play.setObjectName(u"pushButton_play")
-        icon = QIcon()
-        icon.addFile(u"../../../../../../../../usr/share/icons/Humanity/actions/24/gtk-media-play-ltr.svg", QSize(), QIcon.Normal, QIcon.Off)
+        icon = QIcon.fromTheme(u"media-playback-start", QIcon())
         self.pushButton_play.setIcon(icon)
 
         self.horizontalLayout.addWidget(self.pushButton_play)
 
         self.pushButton_pause = QPushButton(self.horizontalLayoutWidget)
         self.pushButton_pause.setObjectName(u"pushButton_pause")
-        icon1 = QIcon()
-        icon1.addFile(u"../../../../../../../../usr/share/icons/Humanity/actions/24/media-playback-pause.svg", QSize(), QIcon.Normal, QIcon.Off)
+        icon1 = QIcon.fromTheme(u"media-playback-pause", QIcon())
         self.pushButton_pause.setIcon(icon1)
 
         self.horizontalLayout.addWidget(self.pushButton_pause)
