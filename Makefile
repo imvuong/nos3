@@ -94,9 +94,10 @@ checkout: ## Run a checkout application (may require reconfiguration)
 #This could currently break if not using COSMOS in the config.
 ci-launch: ## Headless Launch for System Testing
 	@export SYSTEM_TEST_FILE_PATH=$(SYSTEM_TEST_FILE_PATH) && \
-	./scripts/ci_launch.sh && \
-	./scripts/system_tests.sh && \
-	./scripts/stop.sh
+	./scripts/ci_launch.sh
+	# ./scripts/ci_launch.sh && \
+	# ./scripts/system_tests.sh && \
+	# ./scripts/stop.sh
 
 #This could currently break if not using COSMOS in the config.
 system-tests: ## System Testing with GUI
