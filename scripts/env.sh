@@ -17,10 +17,23 @@ if [ -d $SIM_DIR/bin ]; then
 fi 
 
 DATE=$(date "+%Y%m%d%H%M")
-NUM_CPUS="$( nproc )"
+# Get number of CPUs - works on both Linux and macOS
+if command -v nproc >/dev/null 2>&1; then
+    NUM_CPUS="$( nproc 2>/dev/null )"
+elif [[ "$OSTYPE" == "darwin"* ]]; then
+    # macOS: use sysctl
+    NUM_CPUS="$( sysctl -n hw.ncpu 2>/dev/null )"
+else
+    # Linux fallback
+    NUM_CPUS="$( sysctl -n hw.ncpu 2>/dev/null )"
+fi
+# Fallback to 1 if CPU detection fails
+if [ -z "$NUM_CPUS" ] || [ "$NUM_CPUS" = "0" ]; then
+    NUM_CPUS=1
+fi
 
-USERDIR=$(cd ~/ && pwd)
-USER_NOS3_DIR=$(cd ~/ && pwd)/.nos3
+USERDIR=$BASE_DIR
+USER_NOS3_DIR=$USERDIR/workspace
 USER_FPRIME_PATH=$USERDIR/.cookiecutter_replay
 
 OPENC3_DIR=$USER_NOS3_DIR/cosmos
@@ -42,7 +55,19 @@ INFLUXDB_ADMIN_PASSWORD=admin_password
 #    DNETWORK="docker network"
 #else
     DCALL="docker"
-    DFLAGS="docker run --rm -it -v /etc/passwd:/etc/passwd:ro -v /etc/group:/etc/group:ro -u $(id -u $(stat -c '%U' $SCRIPT_DIR/env.sh)):$(getent group $(stat -c '%G' $SCRIPT_DIR/env.sh) | cut -d: -f3)"
+    # Get file owner and group IDs - works on both Linux and macOS
+    if [[ "$OSTYPE" == "darwin"* ]]; then
+        # macOS: stat -f gives numeric IDs directly
+        USER_ID=$(stat -f '%u' $SCRIPT_DIR/env.sh)
+        GROUP_ID=$(stat -f '%g' $SCRIPT_DIR/env.sh)
+    else
+        # Linux: stat -c gives names, need to convert to IDs
+        FILE_OWNER=$(stat -c '%U' $SCRIPT_DIR/env.sh)
+        FILE_GROUP=$(stat -c '%G' $SCRIPT_DIR/env.sh)
+        USER_ID=$(id -u $FILE_OWNER)
+        GROUP_ID=$(getent group $FILE_GROUP | cut -d: -f3)
+    fi
+    DFLAGS="docker run --rm -it -v /etc/passwd:/etc/passwd:ro -v /etc/group:/etc/group:ro -u $USER_ID:$GROUP_ID"
     DFLAGS_CPUS="$DFLAGS --cpus=$NUM_CPUS"
     DCREATE="docker create --rm -it"
     DNETWORK="docker network"
