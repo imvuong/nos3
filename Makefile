@@ -39,7 +39,7 @@ endif
 
 # The "LOCALTGTS" defines the top-level targets that are implemented in this makefile
 # Any other target may also be given, in that case it will simply be passed through.
-LOCALTGTS := all checkout clean clean-fsw clean-sim clean-gsw code-coverage config debug fsw gcov gsw help help-all launch log prep sim stop stop-gsw uninstall
+LOCALTGTS := all checkout clean clean-fsw clean-sim clean-gsw code-coverage config debug fsw gcov gsw headless headless-stop help help-all launch log prep sim stop stop-gsw uninstall
 OTHERTGTS := $(filter-out $(LOCALTGTS),$(MAKECMDGOALS))
 
 # As this makefile does not build any real files, treat everything as a PHONY target
@@ -94,10 +94,17 @@ checkout: ## Run a checkout application (may require reconfiguration)
 #This could currently break if not using COSMOS in the config.
 ci-launch: ## Headless Launch for System Testing
 	@export SYSTEM_TEST_FILE_PATH=$(SYSTEM_TEST_FILE_PATH) && \
+	./scripts/ci_launch.sh && \
+	./scripts/system_tests.sh && \
+	./scripts/stop.sh
+
+headless: ## Headless Launch with Docker
+	@export SYSTEM_TEST_FILE_PATH=$(SYSTEM_TEST_FILE_PATH) && \
 	./scripts/ci_launch.sh
-	# ./scripts/ci_launch.sh && \
-	# ./scripts/system_tests.sh && \
-	# ./scripts/stop.sh
+
+headless-stop: ## Stop Headless Launch
+	@export SYSTEM_TEST_FILE_PATH=$(SYSTEM_TEST_FILE_PATH) && \
+	./scripts/stop.sh
 
 #This could currently break if not using COSMOS in the config.
 system-tests: ## System Testing with GUI
@@ -174,6 +181,8 @@ help: ## Display this help message
 	@echo ""
 	@printf "%-20s %s\n" "all"           "Build everything: config, fsw, sim, gsw"
 	@printf "%-20s %s\n" "clean"         "Clean all build files and configurations"
+	@printf "%-20s %s\n" "headless"      "Headless Launch with Dockers"
+	@printf "%-20s %s\n" "headless-stop"  "Stop Headless Launch"
 	@printf "%-20s %s\n" "help"          "Display this help message"
 	@printf "%-20s %s\n" "help-all"      "Display advanced help information"
 	@printf "%-20s %s\n" "launch"        "Launch NOS3 System"
@@ -218,6 +227,7 @@ help-all: ## Displays advanced help information
 	@echo "Testing:"
 	@printf "\t%-20s %s\n" "code-coverage"  "Produce code coverage report (does not work via shared folders)"
 	@printf "\t%-20s %s\n" "ci-launch"      "Headless Launch for System Testing"
+	@printf "\t%-20s %s\n" "headless"       "Headless Launch with Docker"
 	@printf "\t%-20s %s\n" "system-tests"   "GUI Launch for System Testing"
 	@printf "\t%-20s %s\n" "test-fsw"       "Test Flight Software"
 
@@ -227,6 +237,7 @@ help-all: ## Displays advanced help information
 	@printf "\t%-20s %s\n" "clean-fsw"      "Clean only Flight Software build artifacts"
 	@printf "\t%-20s %s\n" "clean-gsw"      "Clean only Ground Software build artifacts"
 	@printf "\t%-20s %s\n" "clean-sim"      "Clean only Simulation build artifacts"
+	@printf "\t%-20s %s\n" "headless-stop"  "Stop Headless Launch"
 	@printf "\t%-20s %s\n" "log"            "Log Outputs"
 	@printf "\t%-20s %s\n" "stop"           "Stop entire System"
 	@printf "\t%-20s %s\n" "stop-gsw"       "Stop Ground Software"
