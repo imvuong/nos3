@@ -431,7 +431,7 @@ EOF
         -v "$SIM_DIR:$SIM_DIR" -w "$SIM_BIN" $DBOX \
         /usr/bin/nos_engine_server_standalone -f $SIM_BIN/nos_engine_server_config.json
 
-    $DCALL run -dit --name ${SC_NUM}-truth42sim --network=$SC_NET \
+    $DCALL run -dit --name ${SC_NUM}-truth42sim --network=$SC_NET --network-alias=truth42sim \
         -h truth42sim --log-driver json-file --log-opt max-size=5m --log-opt max-file=3 \
         -v "$SIM_DIR:$SIM_DIR" -w "$SIM_BIN" $DBOX \
         ./nos3-single-simulator $CFG_FILE truth42sim
