@@ -21,6 +21,10 @@ cam.jpg
 #
 # Misc
 #
+.DS_Store
+ARCHITECTURE.pdf
+workspace/
+gsw/gmsec/volume/
 *.pcapng
 .cdskeyfile
 .reservedkeyfile

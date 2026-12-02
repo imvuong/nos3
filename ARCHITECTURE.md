@@ -6,8 +6,129 @@ NOS3 (NASA Operational Simulator for Small Satellites) is a comprehensive spacec
 
 ## System Architecture Diagram
 
+### High-Level Architecture
 ```mermaid
 graph TB
+  %% High-Level Architecture (Simplified)
+
+  subgraph GSL["Ground Software Layer"]
+    GSW["Ground Software Container<br/>OpenC3 / COSMOS / YAMCS"]
+  end
+
+  subgraph CORE["Core Network (nos3-core)"]
+    CORENET["Core Services<br/>Terminals / Sim-Bridge / Time Driver"]
+  end
+
+  subgraph SC["Spacecraft Network (nos3-sc01)"]
+    subgraph FLT["Flight Software"]
+      FSW["Flight Software (cFS)"]
+      CRYPTO["CryptoLib"]
+    end
+
+    subgraph MID["Middleware"]
+      NOSENG["NOS Engine Server<br/>(bus + message passing)"]
+    end
+
+    subgraph DYN["Dynamics & Environment"]
+      F42["42 Dynamics Engine"]
+      TRUTH["Truth 42 Simulator"]
+    end
+
+    subgraph HWSIM["Hardware Component Simulators"]
+      SIMS["Sensors / Actuators / Radio / Camera<br/>(all device sims)"]
+    end
+  end
+
+  %% Primary links
+  GSW <-->|Commands / Telemetry| FSW
+  GSW <-->|Network bridge| CORENET
+  CORENET <-->|Cmd/Tlm + Time| SC
+
+  %% Internal spacecraft links
+  FSW <-->|HW bus interface| NOSENG
+  CRYPTO <-->|Security support| FSW
+  NOSENG <-->|I2C / SPI / CAN / UART| SIMS
+
+  F42 <-->|Environment state| TRUTH
+  TRUTH <-->|Env data| NOSENG
+  F42 <-->|Time driven via| NOSENG
+
+  style GSW fill:#e1f5ff
+  style FSW fill:#ffe1f5
+  style NOSENG fill:#fff5e1
+  style F42 fill:#e1ffe1
+  style CORENET fill:#f0f0f0
+```
+### Hardware components
+
+```mermaid
+graph LR
+    subgraph FSW_LAYER [Flight Software Layer]
+        FSW[cFS/F' Flight Software]
+        HWLIB[Hardware Library Interface]
+        FSW --- HWLIB
+    end
+
+    subgraph BUS_MIDDLEWARE [Communication Middleware]
+        NOSENGINE[NOS Engine Message Bus<br/><i>Simulated I2C, SPI, UART, CAN</i>]
+    end
+
+    subgraph HW_SIMS [Hardware Component Simulators]
+        subgraph SENSORS [Sensors]
+            CSS[Coarse Sun Sensor]
+            FSS[Fine Sun Sensor]
+            GPS[GPS Receiver]
+            IMU[Inertial Measurement Unit]
+            MAG[Magnetometer]
+            STAR[Star Tracker]
+            CAM[Camera System]
+        end
+
+        subgraph ACTUATORS [Actuators]
+            RW[Reaction Wheels 0-2]
+            THR[Thrusters]
+            TORQ[Magnetic Torquers]
+        end
+
+        subgraph INFRA [Power & Comms]
+            EPS[Electrical Power System]
+            RADIO[Radio Transceiver]
+        end
+    end
+
+    subgraph PHYSICS_ENV [Physics & Environment]
+        FORTYTWO[42 Dynamics Engine]
+        TRUTH[Truth Data Provider]
+    end
+
+    %% Connections
+    HWLIB <==>|Bus Protocol Calls| NOSENGINE
+    
+    %% Hardware to Bus
+    SENSORS <--> NOSENGINE
+    ACTUATORS <--> NOSENGINE
+    INFRA <--> NOSENGINE
+
+    %% Physics Loop
+    FORTYTWO <-->|State Vectors| TRUTH
+    TRUTH <-->|Environmental Truth| SENSORS
+    ACTUATORS -->|Force/Torque Vectors| FORTYTWO
+    
+    %% External Comms
+    RADIO <-->|RF Link Sim| GSW[(Ground Software)]
+
+    %% Styling
+    style HW_SIMS fill:#f9f9f9,stroke:#333,stroke-dasharray: 5 5
+    style SENSORS fill:#e1f5fe,stroke:#01579b
+    style ACTUATORS fill:#fff3e0,stroke:#e65100
+    style INFRA fill:#f3e5f5,stroke:#4a148c
+    style PHYSICS_ENV fill:#e8f5e9,stroke:#1b5e20
+    style BUS_MIDDLEWARE fill:#fffde7,stroke:#fbc02d
+```
+### Detailed Architecture
+
+```mermaid
+graph TD
     subgraph "Ground Software Layer"
         GSW[Ground Software Container<br/>cosmos-openc3-operator-1<br/>OpenC3/COSMOS/YAMCS]
     end

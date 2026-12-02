@@ -1,0 +1,51 @@
+services:
+
+  gmsec-bolt:
+    image: gmsec_api:latest
+    platform: linux/amd64
+    container_name: gmsec-bolt
+    command: >
+      java
+      -jar
+      /opt/GMSEC_API/bin/bolt.jar
+    ports:
+      - "9100:9100"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/localhost/9100"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  gmsec-influxdb:
+    image: influxdb:2.7.10
+    container_name: gmsec-influxdb
+    restart: unless-stopped
+    ports:
+      - 8086:8086
+    environment:
+      - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_USERNAME=admin
+      - DOCKER_INFLUXDB_INIT_PASSWORD=admininfluxdb
+      - DOCKER_INFLUXDB_INIT_ORG=nasa.gov
+      - DOCKER_INFLUXDB_INIT_BUCKET=czdt
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=admintoken
+    volumes:
+      - ./volume/influxdb_data:/var/lib/influxdb2
+
+  gmsec-message-archiver:
+    image: gmsec_api:latest
+    container_name: gmsec-message-archiver
+    restart: unless-stopped
+    platform: linux/amd64
+    depends_on:
+      gmsec-bolt:
+        condition: service_healthy
+    working_dir: /opt/tools
+    volumes:
+      - ./tools:/opt/tools
+    # command: >
+    #   python3 subscribe_async.py
+    command: /bin/bash
+    tty: true          # allocate a pseudo-TTY
+    stdin_open: true   # keep STDIN open
